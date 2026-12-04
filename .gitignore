@@ -1,0 +1,8 @@
+# Hasil build lokal
+dist/
+*.tar.gz
+telegram-bot
+
+# Konfigurasi rahasia (jangan di-commit ke GitHub)
+openwrt/etc/telegram-bot/config.env
+config.env
