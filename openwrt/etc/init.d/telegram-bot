@@ -1,0 +1,28 @@
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+USE_PROCD=1
+
+PROG="/usr/bin/telegram-bot"
+CONF="/etc/telegram-bot/config.env"
+
+start_service() {
+	if [ ! -x "$PROG" ]; then
+		echo "Binary $PROG tidak ditemukan atau belum executable"
+		return 1
+	fi
+
+	if [ ! -f "$CONF" ]; then
+		echo "Config $CONF tidak ditemukan"
+		return 1
+	fi
+
+	procd_open_instance
+	procd_set_param command "$PROG" "$CONF"
+	procd_set_param env GOMAXPROCS=2
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
