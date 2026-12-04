@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -85,19 +86,27 @@ func loadConfig(path string) (Config, error) {
 				}
 				if id, err := strconv.ParseInt(idStr, 10, 64); err == nil {
 					cfg.AllowedChatIDs[id] = true
+				} else {
+					log.Printf("config: chat ID tidak valid: %q", idStr)
 				}
 			}
 		case "TG_POLL_TIMEOUT":
 			if v, err := strconv.Atoi(val); err == nil && v > 0 {
 				cfg.PollTimeout = v
+			} else {
+				log.Printf("config: TG_POLL_TIMEOUT tidak valid: %q", val)
 			}
 		case "WATCH_INTERVAL":
 			if d, err := time.ParseDuration(val); err == nil && d > 0 {
 				cfg.WatchInterval = d
+			} else {
+				log.Printf("config: WATCH_INTERVAL tidak valid: %q", val)
 			}
 		case "DISCONNECT_GRACE_COUNT":
 			if v, err := strconv.Atoi(val); err == nil && v >= 1 {
 				cfg.DisconnectGraceCount = v
+			} else {
+				log.Printf("config: DISCONNECT_GRACE_COUNT tidak valid: %q", val)
 			}
 		case "NOTIFY_DISCONNECT":
 			cfg.NotifyDisconnect = strings.EqualFold(val, "true") || val == "1"
@@ -108,10 +117,14 @@ func loadConfig(path string) (Config, error) {
 		case "CMD_TIMEOUT":
 			if d, err := time.ParseDuration(val); err == nil && d > 0 {
 				cfg.CmdTimeout = d
+			} else {
+				log.Printf("config: CMD_TIMEOUT tidak valid: %q", val)
 			}
 		case "MAX_WORKERS":
 			if v, err := strconv.Atoi(val); err == nil && v >= 1 {
 				cfg.MaxWorkers = v
+			} else {
+				log.Printf("config: MAX_WORKERS tidak valid: %q", val)
 			}
 		}
 	}
@@ -123,6 +136,34 @@ func loadConfig(path string) (Config, error) {
 		return cfg, fmt.Errorf("TG_BOT_TOKEN wajib diisi di %s", path)
 	}
 	return cfg, nil
+}
+
+// deleteWebhook menghapus webhook agar getUpdates (long polling) bisa dipakai.
+func deleteWebhook(client *http.Client, token string) error {
+	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/deleteWebhook", token)
+	resp, err := client.Get(endpoint)
+	if err != nil {
+		return fmt.Errorf("deleteWebhook request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("deleteWebhook HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var payload struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return fmt.Errorf("deleteWebhook decode: %w", err)
+	}
+	if !payload.OK {
+		return fmt.Errorf("deleteWebhook gagal: %s", payload.Description)
+	}
+	log.Printf("deleteWebhook: %s", payload.Description)
+	return nil
 }
 
 func sendMessage(client *http.Client, token string, chatID int64, text string) {
@@ -140,15 +181,24 @@ func sendMessage(client *http.Client, token string, chatID int64, text string) {
 
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBufferString(form.Encode()))
 	if err != nil {
+		log.Printf("[send] request error ke chat=%d: %v", chatID, err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := client.Do(req)
 	if err != nil {
+		log.Printf("[send] error ke chat=%d: %v", chatID, err)
 		return
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		body, _ := io.ReadAll(resp.Body)
+		log.Printf("[send] HTTP %d ke chat=%d: %s", resp.StatusCode, chatID, strings.TrimSpace(string(body)))
+	} else {
+		log.Printf("[send] OK ke chat=%d (len=%d)", chatID, len(text))
+	}
 }
 
 func runCommandScript(cfg Config, cmdName string, args []string) (string, error) {
@@ -179,7 +229,7 @@ func runCommandScript(cfg Config, cmdName string, args []string) (string, error)
 		if errMsg != "" {
 			return "", fmt.Errorf("gagal menjalankan /%s: %s", cmdName, errMsg)
 		}
-		return "", fmt.Errorf("gagal menjalankan /%s", cmdName)
+		return "", fmt.Errorf("gagal menjalankan /%s: %v", cmdName, err)
 	}
 
 	result := strings.TrimSpace(out.String())
@@ -191,6 +241,7 @@ func runCommandScript(cfg Config, cmdName string, args []string) (string, error)
 
 func startWorkers(client *http.Client, cfg Config, jobs <-chan Job) {
 	for i := 0; i < cfg.MaxWorkers; i++ {
+		workerID := i
 		go func() {
 			for job := range jobs {
 				fields := strings.Fields(strings.TrimSpace(job.Text))
@@ -204,8 +255,12 @@ func startWorkers(client *http.Client, cfg Config, jobs <-chan Job) {
 				}
 				args := fields[1:]
 
+				log.Printf("[worker-%d] eksekusi /%s args=%v dari chat=%d",
+					workerID, rawCmd, args, job.ChatID)
+
 				output, err := runCommandScript(cfg, rawCmd, args)
 				if err != nil {
+					log.Printf("[worker-%d] error /%s: %v", workerID, rawCmd, err)
 					sendMessage(client, cfg.BotToken, job.ChatID, err.Error())
 					continue
 				}
@@ -225,10 +280,18 @@ func pollTelegram(client *http.Client, cfg Config, lastUpdateID *int64, jobs cha
 
 	resp, err := client.Get(u)
 	if err != nil {
+		log.Printf("[poll] GET error: %v", err)
 		time.Sleep(3 * time.Second)
 		return
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		log.Printf("[poll] HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		time.Sleep(2 * time.Second)
+		return
+	}
 
 	var payload struct {
 		OK     bool `json:"ok"`
@@ -243,7 +306,13 @@ func pollTelegram(client *http.Client, cfg Config, lastUpdateID *int64, jobs cha
 		} `json:"result"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil || !payload.OK {
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		log.Printf("[poll] decode error: %v", err)
+		time.Sleep(2 * time.Second)
+		return
+	}
+	if !payload.OK {
+		log.Printf("[poll] respons OK=false dari Telegram")
 		time.Sleep(2 * time.Second)
 		return
 	}
@@ -257,13 +326,17 @@ func pollTelegram(client *http.Client, cfg Config, lastUpdateID *int64, jobs cha
 		}
 
 		chatID := item.Message.Chat.ID
+		log.Printf("[poll] pesan dari chat=%d: %q", chatID, item.Message.Text)
+
 		if len(cfg.AllowedChatIDs) > 0 && !cfg.AllowedChatIDs[chatID] {
+			log.Printf("[poll] chat %d ditolak (tidak di whitelist)", chatID)
 			continue
 		}
 
 		select {
 		case jobs <- Job{ChatID: chatID, Text: item.Message.Text}:
 		default:
+			log.Printf("[poll] antrean penuh, notifikasi ke chat=%d", chatID)
 			go sendMessage(client, cfg.BotToken, chatID, "Antrean perintah penuh, coba sesaat lagi.")
 		}
 	}
@@ -303,6 +376,8 @@ func watchDisconnects(client *http.Client, cfg Config) {
 	known := getReachableClients()
 	missing := make(map[string]int)
 
+	log.Printf("[watch] mulai monitoring, %d client terdeteksi", len(known))
+
 	ticker := time.NewTicker(cfg.WatchInterval)
 	defer ticker.Stop()
 
@@ -316,6 +391,7 @@ func watchDisconnects(client *http.Client, cfg Config) {
 					delete(known, mac)
 					delete(missing, mac)
 					msg := fmt.Sprintf("User disconnect terdeteksi\nMAC: %s\nIP: %s", mac, ip)
+					log.Printf("[watch] disconnect: %s (%s)", mac, ip)
 					broadcastDisconnect(client, cfg, msg)
 				}
 			} else {
@@ -325,6 +401,9 @@ func watchDisconnects(client *http.Client, cfg Config) {
 		}
 
 		for mac, ip := range current {
+			if _, ok := known[mac]; !ok {
+				log.Printf("[watch] client baru: %s (%s)", mac, ip)
+			}
 			known[mac] = ip
 			missing[mac] = 0
 		}
@@ -335,6 +414,9 @@ func main() {
 	if runtime.GOMAXPROCS(0) > 2 {
 		runtime.GOMAXPROCS(2)
 	}
+
+	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	log.SetPrefix("[tg-bot] ")
 
 	confPath := "/etc/telegram-bot/config.env"
 	if len(os.Args) > 1 && os.Args[1] != "" {
@@ -349,10 +431,33 @@ func main() {
 	httpClient := &http.Client{
 		Timeout: time.Duration(cfg.PollTimeout+10) * time.Second,
 		Transport: &http.Transport{
-			MaxIdleConns:        10,
-			IdleConnTimeout:     60 * time.Second,
-			DisableCompression:  false,
+			MaxIdleConns:       10,
+			IdleConnTimeout:    60 * time.Second,
+			DisableCompression: false,
 		},
+	}
+
+	log.Printf("config: pollTimeout=%ds watchInterval=%s grace=%d notify=%v cmdDir=%s cmdTimeout=%s workers=%d",
+		cfg.PollTimeout, cfg.WatchInterval, cfg.DisconnectGraceCount, cfg.NotifyDisconnect,
+		cfg.CommandDir, cfg.CmdTimeout, cfg.MaxWorkers)
+
+	if len(cfg.AllowedChatIDs) == 0 {
+		log.Println("PERINGATAN: TG_ALLOWED_CHAT_IDS kosong — bot akan merespon SEMUA chat dan notifikasi disconnect tidak akan terkirim")
+	} else {
+		for id := range cfg.AllowedChatIDs {
+			log.Printf("allowed chat ID: %d", id)
+		}
+	}
+
+	if info, err := os.Stat(cfg.CommandDir); err != nil {
+		log.Printf("PERINGATAN: COMMAND_DIR %s tidak dapat diakses: %v", cfg.CommandDir, err)
+	} else if !info.IsDir() {
+		log.Printf("PERINGATAN: COMMAND_DIR %s bukan direktori", cfg.CommandDir)
+	}
+
+	// Pastikan webhook nonaktif agar getUpdates bisa dipakai.
+	if err := deleteWebhook(httpClient, cfg.BotToken); err != nil {
+		log.Printf("PERINGATAN: %v — bot mungkin tidak bisa menerima pesan", err)
 	}
 
 	jobs := make(chan Job, 32)
@@ -367,5 +472,6 @@ func main() {
 
 	go watchDisconnects(httpClient, cfg)
 
+	log.Println("bot siap, menunggu pesan...")
 	select {}
 }
