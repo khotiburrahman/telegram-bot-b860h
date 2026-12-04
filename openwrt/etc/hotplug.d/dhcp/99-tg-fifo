@@ -1,0 +1,13 @@
+#!/bin/sh
+# /etc/hotplug.d/dhcp/99-tg-fifo
+# Meneruskan event DHCP ke telegram-bot lewat FIFO
+FIFO="/var/run/tg-bot-dhcp.fifo"
+[ -p "$FIFO" ] || exit 0
+
+case "$ACTION" in
+    add|update|remove|old) ;;
+    *) exit 0 ;;
+esac
+
+( echo "$ACTION|$MACADDR|$IPADDR|$HOSTNAME" > "$FIFO" ) 2>/dev/null &
+exit 0
