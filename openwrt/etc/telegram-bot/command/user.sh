@@ -181,9 +181,9 @@ show_report() {
         idx=$((idx + 1))
 
         if [ -z "$hostname" ] || [ "$hostname" = "*" ]; then
-            title="$ip"
+            name="$ip"
         else
-            title="$hostname ($ip)"
+            name="$hostname"
         fi
 
         row=$(awk -F'|' -v k="$ip" '$1 == k {print $0; exit}' "$STATE_FILE")
@@ -195,40 +195,38 @@ show_report() {
 
         if [ "$status" = "ONLINE" ]; then
             ago=$(fmt_ago "$last_seen" 1)
-            printf "🟢 %s\n   MAC   : %s\n   Online: %s | Lease: %s\n\n" \
-                "$title" "$mac" "$ago" "$rem_lease" > "$OUT_DIR/on_$idx"
+            printf "🟢 %s\n🌐 IP: %s\n🔒 MAC: %s\n⏱ Online: %s | Lease: %s\n-------------------------\n" \
+                "$name" "$ip" "$mac" "$ago" "$rem_lease" > "$OUT_DIR/on_$idx"
         else
             ago=$(fmt_ago "$last_seen" 0)
-            printf "🔴 %s\n   MAC   : %s\n   Last  : %s | Lease: %s\n\n" \
-                "$title" "$mac" "$ago" "$rem_lease" > "$OUT_DIR/off_$idx"
+            printf "🔴 %s\n🌐 IP: %s\n🔒 MAC: %s\n⏱ Last: %s | Lease: %s\n-------------------------\n" \
+                "$name" "$ip" "$mac" "$ago" "$rem_lease" > "$OUT_DIR/off_$idx"
         fi
     done < "$LEASE_FILE"
 
-    echo "📡 STATUS USER LAN"
-    echo "━━━━━━━━━━━━━━━━━━━━"
+    echo "📡 Status User LAN"
+    echo "---------------------------------"
     echo ""
-
-    echo "🔴 USER NONAKTIF"
-    if ls "$OUT_DIR"/off_* >/dev/null 2>&1; then
-        cat "$OUT_DIR"/off_*
-    else
-        echo "   (Tidak ada)"
-        echo ""
-    fi
-
-    echo "━━━━━━━━━━━━━━━━━━━━"
-    echo ""
-
-    echo "🟢 USER AKTIF"
+    echo "========================="
+    echo "👥 User Aktif Saat Ini:"
     if ls "$OUT_DIR"/on_* >/dev/null 2>&1; then
         cat "$OUT_DIR"/on_*
     else
         echo "   (Tidak ada)"
-        echo ""
+        echo "-------------------------"
     fi
 
-    echo "━━━━━━━━━━━━━━━━━━━━"
-    echo "🕒 PERUBAHAN TERAKHIR"
+    echo ""
+    echo "🔴 User Nonaktif:"
+    if ls "$OUT_DIR"/off_* >/dev/null 2>&1; then
+        cat "$OUT_DIR"/off_*
+    else
+        echo "   (Tidak ada)"
+        echo "-------------------------"
+    fi
+
+    echo ""
+    echo "🕒 Perubahan Terakhir:"
     if [ -s "$EVENTS_FILE" ]; then
         tail -n "$limit" "$EVENTS_FILE"
     else
