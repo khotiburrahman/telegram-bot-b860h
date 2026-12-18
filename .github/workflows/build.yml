@@ -1,12 +1,10 @@
 name: Build OpenWrt ARM64
 
 on:
-  push:
-    branches: [ "main" ]
-    tags: [ "v*" ]
-  pull_request:
-    branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-arm64:
@@ -27,8 +25,11 @@ jobs:
           GOARCH: arm64
           CGO_ENABLED: 0
         run: |
-          mkdir -p dist/pkg/usr/bin dist/pkg/etc
+          mkdir -p dist/pkg/usr/bin dist/pkg/etc openwrt/user/bin
           go build -trimpath -ldflags="-s -w" -o dist/pkg/usr/bin/telegram-bot ./cmd/telegram-bot
+
+          cp dist/pkg/usr/bin/telegram-bot openwrt/user/bin/telegram-bot
+          chmod 0755 openwrt/user/bin/telegram-bot
 
           cp -r openwrt/etc/init.d dist/pkg/etc/
           cp -r openwrt/etc/telegram-bot dist/pkg/etc/
@@ -36,6 +37,18 @@ jobs:
           chmod 0755 dist/pkg/usr/bin/telegram-bot
           chmod 0755 dist/pkg/etc/init.d/telegram-bot
           chmod 0755 dist/pkg/etc/telegram-bot/command/*.sh 2>/dev/null || true
+
+      - name: Commit binary to openwrt/user/bin
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f openwrt/user/bin/telegram-bot
+          if ! git diff --staged --quiet; then
+            git commit -m "build(arm64): update openwrt/user/bin/telegram-bot"
+            git push
+          else
+            echo "No binary changes to commit"
+          fi
 
       - name: Package archive
         run: |
