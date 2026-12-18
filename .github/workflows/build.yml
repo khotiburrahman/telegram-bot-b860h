@@ -19,7 +19,12 @@ jobs:
           go-version: "1.23.x"
           cache: true
 
-      - name: Build single binary for OpenWrt ARM64
+      - name: Install UPX
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y upx
+
+      - name: Build & compress single binary for OpenWrt ARM64
         env:
           GOOS: linux
           GOARCH: arm64
@@ -27,6 +32,9 @@ jobs:
         run: |
           mkdir -p dist/pkg/usr/bin dist/pkg/etc openwrt/usr/bin
           go build -trimpath -ldflags="-s -w" -o dist/pkg/usr/bin/telegram-bot ./cmd/telegram-bot
+
+          # Kompresi binary ARM64 dengan UPX
+          upx --best --lzma dist/pkg/usr/bin/telegram-bot
 
           cp dist/pkg/usr/bin/telegram-bot openwrt/usr/bin/telegram-bot
           chmod 0755 openwrt/usr/bin/telegram-bot
