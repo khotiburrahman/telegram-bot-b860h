@@ -100,23 +100,24 @@ wind_dir_text() {
     deg=$((deg % 360))
 
     if [ "$deg" -ge 338 ] || [ "$deg" -lt 23 ]; then
-        echo "Utara > Selatan"
+        echo "⬅️ Utara > Selatan"
     elif [ "$deg" -lt 68 ]; then
-        echo "Timur Laut > Barat Daya"
+        echo "↖️ Timur Laut > Barat Daya"
     elif [ "$deg" -lt 113 ]; then
-        echo "Timur > Barat"
+        echo "⬆️ Timur > Barat"
     elif [ "$deg" -lt 158 ]; then
-        echo "Tenggara > Barat Laut"
+        echo "↗️ Tenggara > Barat Laut"
     elif [ "$deg" -lt 203 ]; then
-        echo "Selatan > Utara"
+        echo "➡️ Selatan > Utara"
     elif [ "$deg" -lt 248 ]; then
-        echo "Barat Daya > Timur Laut"
+        echo "↘️ Barat Daya > Timur Laut"
     elif [ "$deg" -lt 293 ]; then
-        echo "Barat > Timur"
+        echo "⬇️ Barat > Timur"
     else
-        echo "Barat Laut > Tenggara"
+        echo "↙️ Barat Laut > Tenggara"
     fi
 }
+
 
 format_hour() {
     offset="$1"
